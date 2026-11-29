@@ -54,10 +54,11 @@ type Config struct {
 	PublicIPv4                  TypeIP                       `json:"publicIpv4"`
 	PublicIPv6                  TypeIP                       `json:"publicIpv6"`
 	DomainFronting              struct {
-		Host          TypeHost `json:"host"`
-		IP            TypeIP   `json:"ip"`
-		Port          TypePort `json:"port"`
-		ProxyProtocol TypeBool `json:"proxyProtocol"`
+		Host            TypeHost `json:"host"`
+		IP              TypeIP   `json:"ip"`
+		Port            TypePort `json:"port"`
+		ProxyProtocol   TypeBool `json:"proxyProtocol"`
+		RequireSNIMatch TypeBool `json:"requireSniMatch"`
 	} `json:"domainFronting"`
 	Defense struct {
 		PendingHandshakes struct {

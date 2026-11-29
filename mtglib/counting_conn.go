@@ -16,6 +16,12 @@ func newCountingConn(conn essentials.Conn, stats *ProxyStats, secretName string)
 	return &countingConn{Conn: conn, st: stats.getOrCreate(secretName)}
 }
 
+// newFrontingCountingConn counts a client connection relayed to the fronting
+// target, which no secret accounts for.
+func newFrontingCountingConn(conn essentials.Conn, stats *ProxyStats) *countingConn {
+	return &countingConn{Conn: conn, st: &stats.fronting}
+}
+
 func (c *countingConn) Read(p []byte) (int, error) {
 	n, err := c.Conn.Read(p)
 	if n > 0 {

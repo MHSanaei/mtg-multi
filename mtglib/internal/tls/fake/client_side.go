@@ -48,6 +48,10 @@ type ReadClientHelloResult struct {
 	Hello        *ClientHello
 	MatchedIndex int
 	MatchedHost  string
+
+	// SoleSNI reports that MatchedHost is the only hostname the ClientHello
+	// names. A server reading another entry of the list would serve that one.
+	SoleSNI bool
 }
 
 func ReadClientHello(
@@ -135,6 +139,7 @@ func ReadClientHelloMulti(
 			Hello:        hello,
 			MatchedIndex: idx,
 			MatchedHost:  matchedHost,
+			SoleSNI:      len(sniHostnames) == 1,
 		}, nil
 	}
 
@@ -144,6 +149,7 @@ func ReadClientHelloMulti(
 	return &ReadClientHelloResult{
 		MatchedIndex: -1,
 		MatchedHost:  matchedHost,
+		SoleSNI:      len(sniHostnames) == 1,
 	}, ErrBadDigest
 }
 

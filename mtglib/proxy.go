@@ -163,6 +163,7 @@ type Proxy struct {
 	domainFrontingPort          int
 	domainFrontingHost          string
 	domainFrontingProxyProtocol bool
+	domainFrontingRequireSNI    bool
 	workerPool                  *ants.PoolWithFunc
 	telegram                    *dc.Telegram
 	configUpdater               *dc.PublicConfigUpdater
@@ -612,13 +613,7 @@ func (p *Proxy) doFakeTLSHandshake(ctx *streamContext) bool {
 	)
 	if err != nil {
 		p.logger.InfoError("cannot read client hello", err)
-
-		frontHost := set.secrets[0].Host
-		if result != nil && result.MatchedHost != "" {
-			frontHost = result.MatchedHost
-		}
-
-		p.doDomainFrontingForHost(ctx, rewind, frontHost)
+		p.frontFailedHandshake(ctx, rewind, result, set.secrets[0].Host)
 
 		return false
 	}
@@ -626,7 +621,7 @@ func (p *Proxy) doFakeTLSHandshake(ctx *streamContext) bool {
 	if p.antiReplayCache.SeenBefore(result.Hello.SessionID) {
 		p.logger.Warning("replay attack has been detected!")
 		p.eventStream.Send(p.ctx, NewEventReplayAttack(ctx.streamID))
-		p.doDomainFrontingForHost(ctx, rewind, result.MatchedHost)
+		p.frontFailedHandshake(ctx, rewind, result, set.secrets[0].Host)
 
 		return false
 	}
@@ -643,7 +638,7 @@ func (p *Proxy) doFakeTLSHandshake(ctx *streamContext) bool {
 	if allowed, reason := p.checkLimits(ctx.secretName, set.limits[result.MatchedIndex]); !allowed {
 		ctx.logger.BindStr("deny_reason", reason.String()).
 			Info("connection denied by per-user limit; routing to fronting")
-		p.doDomainFrontingForHost(ctx, rewind, result.MatchedHost)
+		p.frontFailedHandshake(ctx, rewind, result, set.secrets[0].Host)
 
 		return false
 	}
@@ -803,6 +798,34 @@ func (p *Proxy) doMiddleProxyCall(ctx *streamContext) error {
 	return nil
 }
 
+// frontFailedHandshake hands a connection that is not served as a proxy to
+// the fronting target of the hostname it named, or of defaultHost when it
+// named none of ours. With require-sni-match only a ClientHello naming one of
+// our hostnames and nothing else is relayed; the rest is closed, because the
+// fronting target would route it by an SNI we do not vouch for.
+func (p *Proxy) frontFailedHandshake(
+	ctx *streamContext,
+	conn *connRewind,
+	result *fake.ReadClientHelloResult,
+	defaultHost string,
+) {
+	host := defaultHost
+	named := result != nil && result.MatchedHost != ""
+
+	if named {
+		host = result.MatchedHost
+	}
+
+	if p.domainFrontingRequireSNI && (!named || !result.SoleSNI) {
+		p.stats.frontingRejected.Add(1)
+		ctx.logger.Info("connection does not name a fronting hostname; closing it")
+
+		return
+	}
+
+	p.doDomainFrontingForHost(ctx, conn, host)
+}
+
 func (p *Proxy) doDomainFrontingForHost(ctx *streamContext, conn *connRewind, host string) {
 	// The handshake is over: a fronted connection must not hold a pending slot.
 	ctx.finishPendingHandshake()
@@ -828,11 +851,14 @@ func (p *Proxy) doDomainFrontingForHost(ctx *streamContext, conn *connRewind, ho
 
 	tracker := newIdleTracker(p.idleTimeout)
 
+	p.stats.fronting.connections.Add(1)
+	defer p.stats.fronting.connections.Add(-1)
+
 	relay.Relay(
 		ctx,
 		ctx.logger.Named("domain-fronting"),
 		connIdleTimeout{Conn: frontConn, tracker: tracker},
-		connIdleTimeout{Conn: conn, tracker: tracker},
+		newFrontingCountingConn(connIdleTimeout{Conn: conn, tracker: tracker}, p.stats),
 	)
 }
 
@@ -911,6 +937,7 @@ func NewProxy(opts ProxyOpts) (*Proxy, error) {
 			opts.Network.MakeHTTPClient(nil),
 		),
 		domainFrontingProxyProtocol: opts.DomainFrontingProxyProtocol,
+		domainFrontingRequireSNI:    opts.DomainFrontingRequireSNIMatch,
 		ourIPv4:                     opts.PublicIPv4,
 		ourIPv6:                     opts.PublicIPv6,
 		advertisedPort:              opts.AdvertisedPort,

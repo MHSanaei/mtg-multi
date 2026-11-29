@@ -166,6 +166,19 @@ type ProxyOpts struct {
 	// This is an optional setting.
 	DomainFrontingProxyProtocol bool
 
+	// DomainFrontingRequireSNIMatch makes the proxy relay a connection to the
+	// fronting target only when its ClientHello names a hostname of one of
+	// the secrets and nothing else. Every other connection that is not a
+	// valid proxy client is closed instead.
+	//
+	// Without it the proxy relays whatever it cannot serve. If the fronting
+	// hostname lives on a CDN or any other shared host, that makes the proxy
+	// an open relay to every site hosted there: the target picks the site by
+	// the SNI the stranger sent.
+	//
+	// This is an optional setting.
+	DomainFrontingRequireSNIMatch bool
+
 	// AllowFallbackOnUnknownDC defines how proxy behaves if unknown DC was
 	// requested. If this setting is set to false, then such connection will be
 	// rejected. Otherwise, proxy will chose any DC.

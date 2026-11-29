@@ -164,6 +164,17 @@ func (suite *ConfigTestSuite) TestDomainFrontingNotSet() {
 	suite.Equal("", conf.GetDomainFrontingHost())
 }
 
+func (suite *ConfigTestSuite) TestDomainFrontingRequireSNIMatch() {
+	conf, err := config.Parse(suite.ReadConfig("minimal.toml"))
+	suite.NoError(err)
+	suite.False(conf.DomainFronting.RequireSNIMatch.Get(false))
+
+	conf, err = config.Parse(suite.ReadConfig("domain_fronting_require_sni_match.toml"))
+	suite.NoError(err)
+	suite.NoError(conf.Validate())
+	suite.True(conf.DomainFronting.RequireSNIMatch.Get(false))
+}
+
 func (suite *ConfigTestSuite) TestParseAdTag() {
 	conf, err := config.Parse(suite.ReadConfig("adtag.toml"))
 	suite.Require().NoError(err)

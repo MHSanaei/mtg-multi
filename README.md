@@ -40,6 +40,7 @@ for the shared internals.
   - [Sponsored channel (ad-tag)](#sponsored-channel-ad-tag)
   - [Connection throttling](#connection-throttling)
   - [Per-user quotas, expiry & disable](#per-user-quotas-expiry--disable)
+  - [Fronting only for your own hostname](#fronting-only-for-your-own-hostname)
   - [Public IP override](#public-ip-override)
   - [Environment variables](#environment-variables)
 - [Command reference](#command-reference)
@@ -157,6 +158,12 @@ curl http://127.0.0.1:9090/stats
   "started_at": "2026-03-29T10:30:00Z",
   "uptime_seconds": 3600,
   "total_connections": 15,
+  "fronting": {
+    "connections": 2,
+    "bytes_in": 4096,
+    "bytes_out": 524288,
+    "rejected": 0
+  },
   "users": {
     "alice": {
       "connections": 8,
@@ -170,6 +177,13 @@ curl http://127.0.0.1:9090/stats
 
 `last_seen` is `null` for a user who has never connected. The `throttle` object
 is included only when [throttling](#connection-throttling) is configured.
+
+`fronting` covers the connections that were not served as a proxy but relayed
+to the fronting domain: probes, wrong secrets, users over their limits. They
+belong to no user and are not part of `total_connections`. Steady traffic here
+means strangers are using the proxy as a relay — see
+[Fronting only for your own hostname](#fronting-only-for-your-own-hostname).
+`rejected` counts the connections that option closed instead of relaying.
 
 ### Hot secret reload
 
@@ -362,6 +376,31 @@ counter resets at the start of each calendar month. Clear a user's usage
 manually with `POST /secrets/{name}/reset-quota`. Limits set through the
 management API are in-memory only and are overridden by the next reload — the
 config file remains the source of truth.
+
+### Fronting only for your own hostname
+
+Every connection mtg cannot serve as a proxy is relayed to the fronting domain
+byte for byte, so a prober sees a real website. The website picks what to
+answer by the SNI of that connection, not by the hostname in your secret. When
+that hostname lives on a CDN or other shared hosting (`www.cloudflare.com`,
+for example), anybody can therefore reach **any** site hosted there through
+your proxy: it becomes a free relay to that CDN, paid from your traffic quota
+and invisible in the per-user stats.
+
+```toml
+[domain-fronting]
+require-sni-match = true
+```
+
+With this option a connection is relayed only when its TLS ClientHello names
+the hostname of one of the secrets and nothing else. Everything else that is
+not a valid proxy client — a foreign SNI, no SNI, not TLS at all — is closed
+and counted as `fronting.rejected` in [`/stats`](#per-user-stats-api). The
+trade-off: a probe asking for a foreign hostname gets a closed connection
+instead of an answer from the fronting website.
+
+It is off by default. Leave it off only when the fronting target is your own
+web server and has to answer for other hostnames as well.
 
 ### Public IP override
 

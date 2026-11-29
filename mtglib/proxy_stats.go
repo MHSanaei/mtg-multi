@@ -65,6 +65,11 @@ type ProxyStats struct {
 	users     map[string]*secretStats
 	startedAt time.Time
 
+	// fronting counts the connections relayed to the fronting target. They
+	// carry no secret, so they are kept apart from the per-user counters.
+	fronting         secretStats
+	frontingRejected atomic.Int64
+
 	// Throttle: per-user connection caps recomputed every throttleInterval.
 	throttleMu       sync.RWMutex
 	throttleCaps     map[string]int64
@@ -357,7 +362,19 @@ type StatsResponse struct {
 	UptimeSeconds    int64                    `json:"uptime_seconds"`
 	TotalConnections int64                    `json:"total_connections"`
 	Throttle         *ThrottleJSON            `json:"throttle,omitempty"`
+	Fronting         FrontingStatsJSON        `json:"fronting"`
 	Users            map[string]UserStatsJSON `json:"users"`
+}
+
+// FrontingStatsJSON describes the connections that were not served as a proxy
+// but handed to the fronting target. BytesIn is what those clients sent and
+// BytesOut what was relayed back to them; no user accounts for either.
+// Rejected counts the connections closed by require-sni-match instead.
+type FrontingStatsJSON struct {
+	Connections int64 `json:"connections"`
+	BytesIn     int64 `json:"bytes_in"`
+	BytesOut    int64 `json:"bytes_out"`
+	Rejected    int64 `json:"rejected"`
 }
 
 // ThrottleJSON is the throttle portion of the stats JSON response.
@@ -439,7 +456,13 @@ func (s *ProxyStats) buildResponse() StatsResponse {
 		UptimeSeconds:    int64(time.Since(s.startedAt).Seconds()),
 		TotalConnections: totalConns,
 		Throttle:         throttle,
-		Users:            users,
+		Fronting: FrontingStatsJSON{
+			Connections: s.fronting.connections.Load(),
+			BytesIn:     s.fronting.bytesIn.Load(),
+			BytesOut:    s.fronting.bytesOut.Load(),
+			Rejected:    s.frontingRejected.Load(),
+		},
+		Users: users,
 	}
 }
 

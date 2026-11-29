@@ -241,6 +241,23 @@ allow-fallback-on-unknown-dc = false
 # proxy protocol.
 # proxy-protocol = false
 
+# mtg relays every connection it cannot serve as a proxy to the fronting
+# target, byte for byte, and the target picks the site to answer with by the
+# SNI of that connection. If the hostname of your secret lives on a CDN or on
+# any other shared hosting, this makes mtg an open relay to every site hosted
+# there: anybody can reach those sites through your address and your traffic
+# quota, and none of it is accounted to a user (see "fronting" in /stats).
+#
+# With this option mtg relays a connection only if its TLS ClientHello names
+# the hostname of one of the secrets and nothing else. Any other connection
+# that is not a valid proxy client (another or no SNI, not TLS at all) is
+# closed. The price is that a probe which asks for a foreign hostname sees a
+# closed connection instead of an answer of the fronting website.
+#
+# Enable it unless the fronting target is your own web server that has to
+# answer for other hostnames too. Default value is false.
+# require-sni-match = false
+
 # network defines different network-related settings
 [network]
 # please be aware that mtg needs to do some external requests. For
