@@ -94,6 +94,19 @@ func (f *recordingFront) Port() uint {
 func startFrontingProxy(t *testing.T, front *recordingFront, requireSNIMatch bool) (string, string) {
 	t.Helper()
 
+	return startProxyForSecret(t, mtglib.GenerateSecret(frontingSecretHost), front, requireSNIMatch)
+}
+
+// startProxyForSecret is startFrontingProxy for a secret the test knows, so it
+// can act as the user "alice".
+func startProxyForSecret(
+	t *testing.T,
+	secret mtglib.Secret,
+	front *recordingFront,
+	requireSNIMatch bool,
+) (string, string) {
+	t.Helper()
+
 	dialer, err := network.NewDefaultDialer(0, 0)
 	require.NoError(t, err)
 
@@ -121,7 +134,7 @@ func startFrontingProxy(t *testing.T, front *recordingFront, requireSNIMatch boo
 	require.NoError(t, apiListener.Close())
 
 	proxy, err := mtglib.NewProxy(mtglib.ProxyOpts{
-		Secrets:                       map[string]mtglib.Secret{"alice": mtglib.GenerateSecret(frontingSecretHost)},
+		Secrets:                       map[string]mtglib.Secret{"alice": secret},
 		Network:                       ntw,
 		AntiReplayCache:               antireplay.NewNoop(),
 		IPBlocklist:                   ipblocklist.NewNoop(),

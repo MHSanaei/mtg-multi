@@ -272,10 +272,13 @@ func (p *Proxy) ServeConn(conn essentials.Conn) {
 		return
 	}
 
-	p.stats.OnConnect(ctx.secretName)
+	userStats := p.stats.getOrCreate(ctx.secretName)
+	addr := clientAddr(ctx.ClientIP())
+
+	userStats.startSession(addr)
 	p.stats.UpdateLastSeen(ctx.secretName)
 
-	defer p.stats.OnDisconnect(ctx.secretName)
+	defer userStats.endSession(addr)
 
 	p.registerConn(ctx)
 	defer p.unregisterConn(ctx)

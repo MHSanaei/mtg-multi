@@ -169,7 +169,8 @@ curl http://127.0.0.1:9090/stats
       "connections": 8,
       "bytes_in": 1048576,
       "bytes_out": 2097152,
-      "last_seen": "2026-03-29T11:25:30Z"
+      "last_seen": "2026-03-29T11:25:30Z",
+      "active_ips": ["198.51.100.4", "203.0.113.7", "2001:db8::1"]
     }
   }
 }
@@ -177,6 +178,14 @@ curl http://127.0.0.1:9090/stats
 
 `last_seen` is `null` for a user who has never connected. The `throttle` object
 is included only when [throttling](#connection-throttling) is configured.
+
+`active_ips` lists the client addresses that have live sessions of the user
+right now, each address once however many sessions it has (`connections` counts
+the sessions), sorted with IPv4 first; `[]` when there are none. It is the
+address mtg sees as the client: the one from the PROXY protocol header with
+`proxy-protocol-listener`, otherwise the TCP peer, so clients behind a relay
+show up with the relay's address. An address is added when a session passes the
+handshake and removed with its last session.
 
 `fronting` covers the connections that were not served as a proxy but relayed
 to the fronting domain: probes, wrong secrets, users over their limits. They
