@@ -618,7 +618,7 @@ func (p *Proxy) doFakeTLSHandshake(ctx *streamContext) bool {
 		return false
 	}
 
-	if p.antiReplayCache.SeenBefore(result.Hello.SessionID) {
+	if p.isFakeTLSReplay(result.Hello) {
 		p.logger.Warning("replay attack has been detected!")
 		p.eventStream.Send(p.ctx, NewEventReplayAttack(ctx.streamID))
 		p.frontFailedHandshake(ctx, rewind, result, set.secrets[0].Host)
@@ -796,6 +796,18 @@ func (p *Proxy) doMiddleProxyCall(ctx *streamContext) error {
 	p.eventStream.Send(ctx, NewEventConnectedToDC(ctx.streamID, middleIP, ctx.dc))
 
 	return nil
+}
+
+// isFakeTLSReplay reports whether this FakeTLS ClientHello was seen before.
+//
+// The key is the client random. It is the HMAC of the whole ClientHello
+// (with the timestamp mixed in), so it is authenticated, a replayed hello has
+// the same one, and distinct valid hellos have distinct ones. The session ID
+// is chosen by the client and two different valid hellos can share it (an
+// empty one, for example); keyed by it, the second of them was rejected as a
+// replay.
+func (p *Proxy) isFakeTLSReplay(hello *fake.ClientHello) bool {
+	return p.antiReplayCache.SeenBefore(hello.Random[:])
 }
 
 // frontFailedHandshake hands a connection that is not served as a proxy to
