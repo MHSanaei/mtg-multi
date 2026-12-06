@@ -87,7 +87,7 @@ func (suite *ParseClientHello_TLSHeaderTestSuite) TestUnknownRecord() {
 func (suite *ParseClientHello_TLSHeaderTestSuite) TestUnknownProtocolVersion() {
 	suite.readBuf.Write([]byte{
 		tls.TypeHandshake,
-		3, 3,
+		3, 4,
 		0, 0,
 	})
 
@@ -514,6 +514,41 @@ func (s *ParseClientHelloFragmentedTestSuite) TestReassemblySuccess() {
 	}
 }
 
+func (s *ParseClientHelloFragmentedTestSuite) TestTLS12RecordVersionPreservesAuthentication() {
+	full := s.snapshot.GetFull()
+	full[2] = 3
+	mixed := splitPayloadAt(s.T(), full, 3)
+	mixed[2] = 1
+
+	for _, tc := range []struct {
+		name string
+		data []byte
+	}{
+		{"single record", full},
+		{"all 0x0303 records", fragmentTLSRecord(s.T(), full, 3)},
+		{"0x0301 then 0x0303", mixed},
+	} {
+		s.Run(tc.name, func() {
+			conn := s.makeConn(tc.data)
+			defer conn.AssertExpectations(s.T())
+
+			result, err := fake.ReadClientHelloMulti(
+				conn,
+				[][]byte{make([]byte, len(s.secret.Key)), s.secret.Key[:]},
+				[]string{s.secret.Host},
+				TolerateTime,
+			)
+			s.Require().NoError(err)
+			s.Equal(1, result.MatchedIndex)
+			s.Equal(s.secret.Host, result.MatchedHost)
+			s.True(result.SoleSNI)
+			s.Equal(s.snapshot.GetRandom(), result.Hello.Random[:])
+			s.Equal(s.snapshot.GetSessionID(), result.Hello.SessionID)
+			s.Equal(s.snapshot.GetCipherSuite(), result.Hello.CipherSuite)
+		})
+	}
+}
+
 func (s *ParseClientHelloFragmentedTestSuite) TestReassemblyErrors() {
 	full := s.snapshot.GetFull()
 	payload := full[tls.SizeHeader:]
@@ -584,9 +619,8 @@ func (s *ParseClientHelloFragmentedTestSuite) TestReassemblyErrors() {
 				buf.Write(full[1:3])
 				require.NoError(s.T(), binary.Write(buf, binary.BigEndian, uint16(10)))
 				buf.Write(payload[:10])
-				// Wrong version: 3.3 instead of 3.1
 				buf.WriteByte(tls.TypeHandshake)
-				buf.Write([]byte{3, 3})
+				buf.Write([]byte{3, 4})
 				require.NoError(s.T(), binary.Write(buf, binary.BigEndian, uint16(len(payload)-10)))
 				buf.Write(payload[10:])
 				return buf.Bytes()
