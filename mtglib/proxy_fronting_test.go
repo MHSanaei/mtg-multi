@@ -33,18 +33,22 @@ const (
 // every relayed connection sent and answers each one with frontingReply.
 type recordingFront struct {
 	listener net.Listener
+	readSize int
 
 	mu       sync.Mutex
 	received [][]byte
 }
 
-func startRecordingFront(t *testing.T) *recordingFront {
+func startRecordingFront(t *testing.T, sizes ...int) *recordingFront {
 	t.Helper()
 
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 
 	front := &recordingFront{listener: listener}
+	if len(sizes) > 0 {
+		front.readSize = sizes[0]
+	}
 
 	t.Cleanup(func() { listener.Close() }) //nolint: errcheck
 
@@ -65,11 +69,17 @@ func startRecordingFront(t *testing.T) *recordingFront {
 func (f *recordingFront) serve(conn net.Conn) {
 	defer conn.Close() //nolint: errcheck
 
-	buf := make([]byte, 4096)
-
 	conn.SetReadDeadline(time.Now().Add(5 * time.Second)) //nolint: errcheck
 
-	n, _ := conn.Read(buf)
+	var buf []byte
+	var n int
+	if f.readSize > 0 {
+		buf = make([]byte, f.readSize)
+		n, _ = io.ReadFull(conn, buf)
+	} else {
+		buf = make([]byte, 4096)
+		n, _ = conn.Read(buf)
+	}
 
 	f.mu.Lock()
 	f.received = append(f.received, buf[:n])
@@ -258,7 +268,7 @@ func TestFrontingRequireSNIMatch(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			front := startRecordingFront(t)
+			front := startRecordingFront(t, len(payload))
 			proxyAddr, statsURL := startFrontingProxy(t, front, true)
 
 			assert.Empty(t, sendToProxy(t, proxyAddr, payload))
@@ -271,13 +281,48 @@ func TestFrontingRequireSNIMatch(t *testing.T) {
 	t.Run("the secret hostname is still fronted", func(t *testing.T) {
 		t.Parallel()
 
-		front := startRecordingFront(t)
-		proxyAddr, statsURL := startFrontingProxy(t, front, true)
 		hello := clientHello(frontingSecretHost)
+		front := startRecordingFront(t, len(hello))
+		proxyAddr, statsURL := startFrontingProxy(t, front, true)
 
 		assert.Equal(t, frontingReply, string(sendToProxy(t, proxyAddr, hello)))
 		assert.Equal(t, [][]byte{hello}, front.Received())
 		assert.Zero(t, frontingStats(t, statsURL).Fronting.Rejected)
+	})
+
+	t.Run("0x0303 records keep strict SNI and original framing", func(t *testing.T) {
+		t.Parallel()
+
+		hello := clientHello(frontingSecretHost)
+		// Split inside the handshake header to exercise the original wire framing.
+		const split = 3
+		body := hello[5:]
+		first := []byte{0x16, 3, 3, 0, split}
+		fragmented := append(first, body[:split]...)
+		fragmented = append(fragmented, 0x16, 3, 3)
+		fragmented = binary.BigEndian.AppendUint16(fragmented, uint16(len(body)-split)) //nolint: gosec
+		fragmented = append(fragmented, body[split:]...)
+
+		front := startRecordingFront(t, len(fragmented))
+		proxyAddr, statsURL := startFrontingProxy(t, front, true)
+		require.Equal(t, frontingReply, string(sendToProxy(t, proxyAddr, fragmented)))
+		require.Equal(t, [][]byte{fragmented}, front.Received())
+
+		rejected := [][]byte{
+			clientHello("other-tenant.example"),
+			clientHello(),
+			clientHello("other-tenant.example", frontingSecretHost),
+			clientHello(frontingSecretHost),
+		}
+		for i, payload := range rejected {
+			payload[2] = 3
+			if i == len(rejected)-1 {
+				payload[2] = 4
+			}
+			require.Empty(t, sendToProxy(t, proxyAddr, payload))
+		}
+		require.Equal(t, [][]byte{fragmented}, front.Received())
+		require.EqualValues(t, len(rejected), frontingStats(t, statsURL).Fronting.Rejected)
 	})
 }
 
@@ -286,9 +331,9 @@ func TestFrontingRequireSNIMatch(t *testing.T) {
 func TestFrontingTrafficIsCounted(t *testing.T) {
 	t.Parallel()
 
-	front := startRecordingFront(t)
-	proxyAddr, statsURL := startFrontingProxy(t, front, false)
 	hello := clientHello("other-tenant.example")
+	front := startRecordingFront(t, len(hello))
+	proxyAddr, statsURL := startFrontingProxy(t, front, false)
 
 	require.Equal(t, frontingReply, string(sendToProxy(t, proxyAddr, hello)))
 	require.Equal(t, [][]byte{hello}, front.Received())

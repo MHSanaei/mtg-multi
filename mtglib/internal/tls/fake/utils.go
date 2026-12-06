@@ -111,7 +111,9 @@ func (f *fragmentedHandshakeReader) parseNextFragment() error {
 		return fmt.Errorf("unexpected record type %#x", header[0])
 	}
 
-	if header[1] != 3 || header[2] != 1 {
+	// RFC 8446 §5.1 permits 0x0301 and 0x0303 for ClientHello record framing.
+	// The canonical record used for FakeTLS authentication is built separately.
+	if header[1] != 3 || (header[2] != 1 && header[2] != 3) {
 		return fmt.Errorf("unexpected protocol version %#x %#x", header[1], header[2])
 	}
 
