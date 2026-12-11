@@ -111,7 +111,12 @@ func (f *fragmentedHandshakeReader) parseNextFragment() error {
 		return fmt.Errorf("unexpected record type %#x", header[0])
 	}
 
-	if header[1] != 3 || header[2] != 1 {
+	// The record-layer version of the initial ClientHello is a legacy field:
+	// RFC 8446 §5.1 allows both 0x0301 (TLS 1.0, middlebox compatibility) and
+	// 0x0303 (TLS 1.2, sent by GnuTLS and other stacks). It is not the
+	// negotiated protocol version, so both are accepted here. Everything else
+	// (0x0300, 0x0302, 0x0304, ...) stays rejected.
+	if header[1] != 3 || (header[2] != 1 && header[2] != 3) {
 		return fmt.Errorf("unexpected protocol version %#x %#x", header[1], header[2])
 	}
 
@@ -138,6 +143,10 @@ func parseClientHello(r io.Reader) (*bytes.Buffer, *bytes.Buffer, error) {
 	length := int64(binary.BigEndian.Uint32(header[:]))
 
 	clientHelloCopy := &bytes.Buffer{}
+	// The FakeTLS HMAC is computed over this reconstructed record, so its
+	// framing version is canonical 0x0301 on purpose. The accepted wire
+	// version (0x0301 or 0x0303) must not change the authentication
+	// transcript, its offsets or the replay bytes.
 	clientHelloCopy.Write([]byte{tls.TypeHandshake, 3, 1})
 	binary.Write( //nolint: errcheck
 		clientHelloCopy,
