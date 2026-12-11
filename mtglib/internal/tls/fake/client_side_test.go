@@ -85,9 +85,11 @@ func (suite *ParseClientHello_TLSHeaderTestSuite) TestUnknownRecord() {
 }
 
 func (suite *ParseClientHello_TLSHeaderTestSuite) TestUnknownProtocolVersion() {
+	// 0x0304 is outside the accepted record-layer policy (only 0x0301 and
+	// 0x0303 are permitted, see RFC 8446 §5.1); it must still be rejected.
 	suite.readBuf.Write([]byte{
 		tls.TypeHandshake,
-		3, 3,
+		3, 4,
 		0, 0,
 	})
 
@@ -514,6 +516,41 @@ func (s *ParseClientHelloFragmentedTestSuite) TestReassemblySuccess() {
 	}
 }
 
+func (s *ParseClientHelloFragmentedTestSuite) TestTLS12RecordVersionAccepted() {
+	full := s.snapshot.GetFull()
+	patched := make([]byte, len(full))
+	copy(patched, full)
+
+	// GnuTLS-based clients (curl/wget on Debian/Ubuntu) send the initial
+	// ClientHello with record version 0x0303, which RFC 8446 §5.1 allows.
+	patched[1], patched[2] = 3, 3
+
+	cases := map[string][]byte{
+		"single record 0x0303": patched,
+		"two fragments 0x0303": fragmentTLSRecord(s.T(), patched, 2),
+		"three frags 0x0303":   fragmentTLSRecord(s.T(), patched, 3),
+	}
+
+	for name, data := range cases {
+		s.Run(name, func() {
+			connMock := s.makeConn(data)
+			defer connMock.AssertExpectations(s.T())
+
+			hello, err := fake.ReadClientHello(
+				connMock,
+				s.secret.Key[:],
+				s.secret.Host,
+				TolerateTime,
+			)
+			s.Require().NoError(err)
+
+			s.Equal(s.snapshot.GetRandom(), hello.Random[:])
+			s.Equal(s.snapshot.GetSessionID(), hello.SessionID)
+			s.Equal(uint16(s.snapshot.CipherSuite), hello.CipherSuite)
+		})
+	}
+}
+
 func (s *ParseClientHelloFragmentedTestSuite) TestReassemblyErrors() {
 	full := s.snapshot.GetFull()
 	payload := full[tls.SizeHeader:]
@@ -584,9 +621,10 @@ func (s *ParseClientHelloFragmentedTestSuite) TestReassemblyErrors() {
 				buf.Write(full[1:3])
 				require.NoError(s.T(), binary.Write(buf, binary.BigEndian, uint16(10)))
 				buf.Write(payload[:10])
-				// Wrong version: 3.3 instead of 3.1
+				// Wrong record version: 0x0304 is outside the accepted policy
+				// (only 0x0301 and 0x0303 are allowed, RFC 8446 §5.1).
 				buf.WriteByte(tls.TypeHandshake)
-				buf.Write([]byte{3, 3})
+				buf.Write([]byte{3, 4})
 				require.NoError(s.T(), binary.Write(buf, binary.BigEndian, uint16(len(payload)-10)))
 				buf.Write(payload[10:])
 				return buf.Bytes()
